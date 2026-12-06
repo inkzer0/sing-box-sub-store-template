@@ -1,17 +1,32 @@
 /**
- * Sub-Store 文件脚本：根据客户端自动转换规则集格式
+ * Sub-Store 文件脚本：单源文件按客户端实时转换规则集格式
+ * 源文件兼容纯文本、Clash YAML（含 payload:）、Quantumult X 写法及行内注释。
  *
- * 使用方式（在 Sub-Store 文件 -> 脚本操作 -> 链接 中填入本脚本地址）：
- * 1. 自动识别（不加参数）：根据客户端请求的 User-Agent 自动判断输出格式
- * 2. 脚本链接指定格式（通过 # 传参，支持与 noCache 组合）：
- *    - .../sub-store-file.js#singbox            强制输出 sing-box source JSON (v3)
- *    - .../sub-store-file.js#clash              强制输出 Mihomo / Clash YAML
- *    - .../sub-store-file.js#qx&policy=Global   强制输出 Quantumult X 格式并指定策略
- *    - .../sub-store-file.js#text               强制输出纯文本（Surge / Loon / Shadowrocket 等）
- *    - .../sub-store-file.js#singbox&noCache    强制输出并跳过 Sub-Store 脚本缓存
- * 3. 订阅/文件链接指定格式（通过 ? 传参，优先级最高）：
- *    - .../api/file/Apple-Siri?target=singbox
- *    - .../api/file/Apple-Siri?target=qx&policy=Global
+ * 【配置步骤】
+ * 在 Sub-Store 文件 -> 脚本操作 -> 远程链接 中填入本脚本地址即可（无需额外参数）。
+ * 更新脚本代码后，勾选一次「关闭缓存」或在脚本链接末尾加 #noCache 保存以刷新缓存。
+ *
+ * 【推荐用法：在各客户端配置中通过 ?target= 显式指定格式（最稳，不受 UA 变动影响）】
+ * - sing-box (source JSON v3):      .../api/file/规则名?target=singbox
+ * - Mihomo / Clash (YAML):          .../api/file/规则名?target=clash
+ * - Quantumult X:                   .../api/file/规则名?target=qx&policy=Global
+ * - Surge / Loon / 小火箭 (纯文本): .../api/file/规则名?target=text
+ *
+ * 【其他用法（按优先级：?target= > #target= > #客户端简写 > User-Agent 自动识别）】
+ * 1. 脚本链接锁定输出（通过 # 传参，支持与 noCache 组合）：
+ *    - .../sub-store-file.js#singbox
+ *    - .../sub-store-file.js#clash
+ *    - .../sub-store-file.js#qx&policy=Global
+ *    - .../sub-store-file.js#singbox&noCache
+ * 2. 自动识别（不传参）：按请求头 User-Agent 关键词匹配（不区分大小写，未命中默认输出纯文本）：
+ *    - sing-box：sing-box、Go-http-client、SFI、SFA、SFM、SFT
+ *    - Quantumult X：Quantumult
+ *    - Mihomo / Clash：Clash、Mihomo、Stash、FlClash、Verge、Nyanpasu
+ *
+ * 【注意事项】
+ * - sing-box：配置中需写 "format": "source"；脚本会自动跳过不支持的 IP-ASN，并将 IP-CIDR/IP-CIDR6 合并为 ip_cidr。
+ * - Mihomo：使用 ?target=clash 时输出带 payload: 头的 YAML，配置中 format 需设为 yaml。
+ * - Quantumult X：仅在传入 policy 时拼接 no-resolve，避免被误识别为策略名。
  */
 
 // ==================== 1. 读取请求信息与参数 ====================
