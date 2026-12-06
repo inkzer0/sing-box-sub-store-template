@@ -10,7 +10,7 @@
 2. 在「脚本操作」中填入下面的链接，再用参数编辑器把订阅链接填到 `url`。
 
    ```text
-   https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/sub-store-config.js
+   https://raw.githubusercontent.com/inkzer0/substore-script-shelf/main/sub-store-config.js
    ```
 
 此脚本改自 [xream/scripts 的 sing-box 模板脚本](https://github.com/xream/scripts/blob/main/surge/modules/sub-store-scripts/sing-box/template.js)。
@@ -23,7 +23,7 @@
 2. 在「脚本操作」中填入下面的链接。
 
    ```text
-   https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/sub-store-file.js
+   https://raw.githubusercontent.com/inkzer0/substore-script-shelf/main/sub-store-file.js
    ```
 
 3. 可在复制出的文件链接 [https://example.com/api/file/XXX](https://example.com/api/file/XXX) 中用 `target` 指定输出格式，例如下面的链接会返回 sing-box 规则集。
