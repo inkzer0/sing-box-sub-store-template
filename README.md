@@ -8,7 +8,7 @@
 2. 在「脚本操作」中填入下面的地址，把示例订阅换成自己的链接。
 
 ```text
-https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/template.js#url=https://sub.example.com/feed
+https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/sub-store-config.js#url=https://sub.example.com/feed
 ```
 
 使用可视化参数编辑器时，参数名填 `url`，值直接粘贴完整订阅链接。手动拼接脚本地址时，对订阅链接整体使用 `encodeURIComponent` 编码，避免其中的 `&` 或 `#` 被解析成脚本参数。例如，`https://sub.example.com/feed?token=demo&flag=1` 写成 `https%3A%2F%2Fsub.example.com%2Ffeed%3Ftoken%3Ddemo%26flag%3D1`。

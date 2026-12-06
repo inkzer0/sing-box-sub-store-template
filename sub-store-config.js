@@ -1,4 +1,4 @@
-// https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/template.js#url=代理订阅链接
+// https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/sub-store-config.js#url=代理订阅链接
 // 省略 outbound 时，订阅节点会加入模板中每个 selector 和 urltest 组。
 // 兼容原版的按组筛选参数，例如 #name=机场&outbound=🕳^hk$🏷ℹ️香港|hk
 
