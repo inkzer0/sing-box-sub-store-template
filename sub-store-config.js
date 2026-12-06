@@ -1,36 +1,51 @@
-// https://raw.githubusercontent.com/inkzer0/sing-box-sub-store-template/main/sub-store-config.js#url=代理订阅链接
-// 省略 outbound 时，订阅节点会加入模板中每个 selector 和 urltest 组。
-// 兼容原版的按组筛选参数，例如 #name=机场&outbound=🕳^hk$🏷ℹ️香港|hk
+/**
+ * Sub-Store 文件脚本：将订阅节点注入 sing-box 模板配置
+ *
+ * 【配置步骤】
+ * 在 Sub-Store 文件 -> 脚本操作 -> 远程链接 中填入本脚本地址并附带参数：
+ * - 使用已有订阅：.../sub-store-config.js#name=机场名
+ * - 使用组合订阅：.../sub-store-config.js#type=组合订阅&name=组合名
+ * - 使用远程链接：.../sub-store-config.js#url=订阅链接（URL 参数中需 encodeURIComponent，前端可视化参数栏无需编码）
+ *
+ * 【节点插入规则（outbound 参数）】
+ * - 省略 outbound：将全部订阅节点插入模板中每个 selector 和 urltest 分组。
+ * - 指定 outbound：按组筛选插入，格式为 `🕳组名正则🏷节点名正则`（可多段拼接，`ℹ️` 表示忽略大小写，仅作用于 selector / urltest 分组）。
+ *   示例：#name=机场&outbound=🕳^hk$🏷ℹ️香港|hk
+ *
+ * 【可选参数】
+ * - includeUnsupportedProxy=true：保留不受支持的协议（如 SSR、Snell）。
+ * - noCache：刷新脚本缓存（更新脚本后可加一次 #noCache）。
+ *
+ * 【自动兜底机制】
+ * - 若某个分组插入后仍为空，会自动创建 COMPATIBLE (direct) 出站填入，防止 sing-box 启动报错。
+ * - 自动跳过与模板已有 tag 重名的订阅节点；仅在订阅包含 WireGuard 等 endpoint 时写入 endpoints 字段。
+ */
 
-// 🕳 后匹配组名，🏷 后匹配节点名，ℹ️ 表示忽略大小写。组合订阅使用 type=组合订阅。
-// 可选参数: includeUnsupportedProxy 含不支持的协议 SSR 和 Snell. 用法: `&includeUnsupportedProxy=true`
-
-// 支持传入订阅 URL. 参数为 url. 记得 url 在 URL query 参数中使用需要 encodeURIComponent. 直接使用前端的可视化参数编辑不需要 encodeURIComponent.
-// 例如: http://a.com?token=123 应使用 url=http%3A%2F%2Fa.com%3Ftoken%3D123
-
-// ⚠️ 如果 outbounds 为空, 自动创建 COMPATIBLE(direct) 并插入 防止报错
 log(`🚀 开始`)
 
-let { type, name, outbound, includeUnsupportedProxy, url } = $arguments
+const args = typeof $arguments !== 'undefined' ? $arguments : {}
+let { type, name, outbound, includeUnsupportedProxy, url } = args
 
 log(`传入参数 type: ${type}, name: ${name}, outbound: ${outbound}`)
 
-type = /^1$|col|组合/i.test(type) ? 'collection' : 'subscription'
+if (!url && !name) {
+  throw new Error('请传入订阅名称 (name) 或远程订阅链接 (url)')
+}
+
+type = /^1$|col|组合/i.test(String(type || '')) ? 'collection' : 'subscription'
+const includeUnsupported = includeUnsupportedProxy === true || String(includeUnsupportedProxy).toLowerCase() === 'true'
 
 const parser = ProxyUtils.JSON5 || JSON
 log(`① 使用 ${ProxyUtils.JSON5 ? 'JSON5' : 'JSON'} 解析配置文件`)
 let config
 try {
-  config = parser.parse($content ?? $files[0])
+  config = parser.parse($content || $files?.[0])
 } catch (e) {
   log(`${e.message ?? e}`)
   throw new Error(`配置文件不是合法的 ${ProxyUtils.JSON5 ? 'JSON5' : 'JSON'} 格式`)
 }
-log(`② 获取订阅`)
 
-let proxies = []
-let outbounds = []
-let endpoints = []
+log(`② 获取订阅`)
 let data = {}
 if (url) {
   log(`读取远程订阅`)
@@ -38,7 +53,7 @@ if (url) {
     type: 'subscription',
     platform: 'sing-box',
     produceOpts: {
-      'include-unsupported-proxy': includeUnsupportedProxy,
+      'include-unsupported-proxy': includeUnsupported,
     },
     subscription: {
       name: name || 'remote-subscription',
@@ -53,33 +68,48 @@ if (url) {
     type,
     platform: 'sing-box',
     produceOpts: {
-      'include-unsupported-proxy': includeUnsupportedProxy,
+      'include-unsupported-proxy': includeUnsupported,
     },
   })
 }
+
 data = JSON.parse(data)
-outbounds = data.outbounds ?? []
-endpoints = data.endpoints ?? []
-proxies = [...outbounds, ...endpoints]
-log(`获取到 ${outbounds.length} 个节点, ${endpoints.length} 个端点`)
+if (!Array.isArray(config.outbounds)) {
+  config.outbounds = []
+}
+
+// 过滤与模板已有 tag 冲突或订阅内重复的节点，避免 sing-box 报 duplicate tag
+const existingTags = new Set(
+  [...config.outbounds, ...(Array.isArray(config.endpoints) ? config.endpoints : [])]
+    .map(item => item?.tag)
+    .filter(Boolean)
+)
+const outbounds = (data.outbounds ?? []).filter(
+  item => item?.tag && !existingTags.has(item.tag) && existingTags.add(item.tag)
+)
+const endpoints = (data.endpoints ?? []).filter(
+  item => item?.tag && !existingTags.has(item.tag) && existingTags.add(item.tag)
+)
+const proxies = [...outbounds, ...endpoints]
+log(`获取到 ${outbounds.length} 个有效节点, ${endpoints.length} 个有效端点`)
 
 log(`③ outbound 规则解析`)
-const rules = (outbound ?? '')
+const outboundStr = typeof outbound === 'string' ? outbound : ''
+const rules = outboundStr
   .split('🕳')
   .map(rule => rule.trim())
   .filter(Boolean)
   .map(rule => {
     const [groupPattern, nodePattern = '.*'] = rule.split('🏷')
-    return { group: createOutboundRegExp(groupPattern), node: createTagRegExp(nodePattern) }
+    return { group: createRegExp(groupPattern), node: createRegExp(nodePattern) }
   })
 
 log(`④ outbound 插入节点`)
-if (!Array.isArray(config.outbounds)) {
-  config.outbounds = []
-}
 const allTags = proxies.map(proxy => proxy.tag)
 let fallbackTag
 for (const group of config.outbounds.slice()) {
+  if (group.type !== 'selector' && group.type !== 'urltest') continue
+
   let tags = allTags
   if (rules.length) {
     const matches = rules.filter(rule => rule.group.test(group.tag))
@@ -90,15 +120,16 @@ for (const group of config.outbounds.slice()) {
         if (rule.node.test(tag)) tags.push(tag)
       }
     }
-  } else if (group.type !== 'selector' && group.type !== 'urltest') {
-    continue
   }
 
   const members = new Set(group.outbounds ?? [])
   for (const tag of tags) members.add(tag)
   if (members.size === 0) {
     if (!fallbackTag) {
-      const used = new Map([...config.outbounds, ...(config.endpoints ?? []), ...proxies].map(item => [item.tag, item.type]))
+      const used = new Map(
+        [...config.outbounds, ...(Array.isArray(config.endpoints) ? config.endpoints : []), ...proxies]
+          .map(item => [item.tag, item.type])
+      )
       fallbackTag = 'COMPATIBLE'
       while (used.has(fallbackTag) && used.get(fallbackTag) !== 'direct') fallbackTag += '-direct'
       if (!used.has(fallbackTag)) config.outbounds.push({ type: 'direct', tag: fallbackTag })
@@ -109,21 +140,20 @@ for (const group of config.outbounds.slice()) {
 }
 
 config.outbounds.push(...outbounds)
-if (!Array.isArray(config.endpoints)) {
-  config.endpoints = []
+if (endpoints.length) {
+  if (!Array.isArray(config.endpoints)) {
+    config.endpoints = []
+  }
+  config.endpoints.push(...endpoints)
 }
-config.endpoints.push(...endpoints)
 
 $content = JSON.stringify(config, null, 2)
 
 function log(v) {
   console.log(`[📦 sing-box 模板脚本] ${v}`)
 }
-function createTagRegExp(tagPattern) {
-  return new RegExp(tagPattern.replace('ℹ️', ''), tagPattern.includes('ℹ️') ? 'i' : undefined)
-}
-function createOutboundRegExp(outboundPattern) {
-  return new RegExp(outboundPattern.replace('ℹ️', ''), outboundPattern.includes('ℹ️') ? 'i' : undefined)
+function createRegExp(pattern) {
+  return new RegExp(pattern.replace(/ℹ️/g, ''), pattern.includes('ℹ️') ? 'i' : undefined)
 }
 
 log(`🔚 结束`)
