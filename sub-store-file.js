@@ -1,6 +1,6 @@
 /**
  * Sub-Store 文件脚本：单源文件按客户端实时转换规则集格式
- * 源文件兼容纯文本、Clash YAML（含 payload:）、Quantumult X 写法及行内注释。
+ * 源文件兼容纯文本、Clash YAML（含 classical / domain / ipcidr）、Quantumult X 写法及注释。
  *
  * 【配置步骤】
  * 在 Sub-Store 文件 -> 脚本操作 -> 远程链接 中填入本脚本地址即可（无需额外参数）。
@@ -24,7 +24,7 @@
  *    - Mihomo / Clash：Clash、Mihomo、Stash、FlClash、Verge、Nyanpasu
  *
  * 【注意事项】
- * - sing-box：配置中需写 "format": "source"；脚本会自动跳过不支持的 IP-ASN，并将 IP-CIDR/IP-CIDR6 合并为 ip_cidr。
+ * - sing-box：配置中需写 "format": "source"；脚本会自动跳过不支持的 IP-ASN，将 IP-CIDR/IP-CIDR6 合并为 ip_cidr，并将 process_name 拆分为独立规则对象。
  * - Mihomo：使用 ?target=clash 时输出带 payload: 头的 YAML，配置中 format 需设为 yaml。
  * - Quantumult X：仅在传入 policy 时拼接 no-resolve，避免被误识别为策略名。
  */
@@ -34,6 +34,12 @@ const headers = $options?._req?.headers || {};
 const query = $options?._req?.query || {};
 const args = typeof $arguments !== 'undefined' ? $arguments : {};
 const ua = String(headers['user-agent'] || headers['User-Agent'] || '');
+
+function getStringParam(val) {
+  if (Array.isArray(val)) val = val[val.length - 1];
+  if (typeof val !== 'string' && typeof val !== 'number') return '';
+  return String(val).trim();
+}
 
 // 支持在脚本链接末尾直接简写客户端名（如 #singbox、#clash），Sub-Store 会将其解析为 $arguments[key] = true
 const aliases = [
@@ -47,7 +53,7 @@ const hashClient = Object.keys(args).find(
 ) || '';
 
 // 目标格式优先级：文件链接 ?target= > 脚本链接 #target= > 脚本链接 #客户端简写 > User-Agent 自动识别
-const target = String(query.target || args.target || hashClient || '').toLowerCase();
+const target = (getStringParam(query.target) || getStringParam(args.target) || hashClient).toLowerCase();
 
 let client = 'text'; // 默认输出通用纯文本（Surge / Loon / Shadowrocket / Egern / Surfboard）
 if (target === 'singbox' || target === 'sing-box' || (!target && /sing-box|go-http-client|\b(sfi|sfa|sfm|sft)\b/i.test(ua))) {
@@ -63,23 +69,81 @@ if (target === 'singbox' || target === 'sing-box' || (!target && /sing-box|go-ht
 
 // ==================== 2. 读取原始文件内容 ====================
 // 多个脚本串联时上游结果在 $content，首个脚本时原始内容通常在 $files[0]
-const rawContent = $content || $files?.[0] || '';
+const rawContent = String($content || $files?.[0] || '').replace(/^\uFEFF/, '');
 
 // ==================== 3. 统一解析源文件 ====================
-// 兼容纯文本、Clash YAML（含 payload: 和 - 前缀）、引号包裹及行内注释
-const items = [];
-for (const rawLine of String(rawContent).split(/\r?\n/)) {
-  const line = rawLine
-    .replace(/\s+#.*$/, '')        // 剥离行内注释（如 "DOMAIN,a.com # 备注"）
-    .trim()
-    .replace(/^-\s*/, '')          // 剥离 YAML 列表前缀 "- "
-    .replace(/^['"]|['"]$/g, '');  // 剥离首尾单/双引号
+const VALID_TYPES = new Set([
+  'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'DOMAIN-REGEX',
+  'IP-CIDR', 'IP-CIDR6', 'IP-ASN',
+  'PROCESS-NAME', 'PROCESS-PATH',
+  'USER-AGENT', 'URL-REGEX',
+  'DST-PORT', 'SRC-PORT', 'SRC-IP-CIDR', 'GEOIP'
+]);
 
-  // 跳过空行、整行注释及 YAML 的 payload 头
-  if (!line || line.startsWith('#') || line.startsWith('//') || line === 'payload:') continue;
+const IPV4_CIDR_RE = /^(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/;
+const IPV6_CIDR_RE = /^[0-9a-f:]+\/\d{1,3}$/i;
+const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+
+const items = [];
+const dedupMap = new Map();
+
+function addItem(type, value, noResolve) {
+  if (!type || !value || !VALID_TYPES.has(type)) return;
+  const key = `${type}\0${value}`;
+  const existing = dedupMap.get(key);
+  if (existing) {
+    if (noResolve) existing.noResolve = true;
+    return;
+  }
+  const entry = { type, value, noResolve: Boolean(noResolve) };
+  dedupMap.set(key, entry);
+  items.push(entry);
+}
+
+for (const rawLine of rawContent.split(/\r?\n/)) {
+  let line = rawLine.trim();
+  if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith(';') || line === 'payload:') {
+    continue;
+  }
+
+  // 剥离 YAML 列表前缀 "- "
+  line = line.replace(/^-\s*/, '');
+
+  // 成对剥离首尾引号并还原转义；仅在引号外剥离行内注释（# 或 //）
+  if (line.startsWith("'")) {
+    const m = line.match(/^'((?:[^']|'')*)'(?:\s*(?:#|\/\/).*)?$/);
+    if (!m) continue;
+    line = m[1].replace(/''/g, "'").trim();
+  } else if (line.startsWith('"')) {
+    const m = line.match(/^"((?:[^"\\]|\\.)*)"(?:\s*(?:#|\/\/).*)?$/);
+    if (!m) continue;
+    line = m[1].replace(/\\(["\\])/g, '$1').trim();
+  } else {
+    line = line.replace(/\s+(?:#|\/\/).*$/, '').trim();
+  }
+
+  if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith(';') || line === 'payload:') {
+    continue;
+  }
 
   const firstComma = line.indexOf(',');
-  if (firstComma === -1) continue;
+  if (firstComma === -1) {
+    // 兼容 Clash behavior: domain / ipcidr 格式
+    if (line.startsWith('+.')) {
+      const domain = line.slice(2);
+      if (DOMAIN_RE.test(domain)) addItem('DOMAIN-SUFFIX', domain, false);
+    } else if (line.startsWith('.')) {
+      const domain = line.slice(1);
+      if (DOMAIN_RE.test(domain)) addItem('DOMAIN-SUFFIX', domain, false);
+    } else if (IPV4_CIDR_RE.test(line)) {
+      addItem('IP-CIDR', line, false);
+    } else if (line.includes(':') && IPV6_CIDR_RE.test(line)) {
+      addItem('IP-CIDR6', line, false);
+    } else if (DOMAIN_RE.test(line)) {
+      addItem('DOMAIN', line, false);
+    }
+    continue;
+  }
 
   let type = line.slice(0, firstComma).trim().toUpperCase();
   const rest = line.slice(firstComma + 1).trim();
@@ -87,15 +151,15 @@ for (const rawLine of String(rawContent).split(/\r?\n/)) {
 
   // 归一化 Quantumult X 写法，方便源文件混写
   if (type === 'HOST') type = 'DOMAIN';
-  if (type === 'HOST-SUFFIX') type = 'DOMAIN-SUFFIX';
-  if (type === 'HOST-KEYWORD') type = 'DOMAIN-KEYWORD';
-  if (type === 'IP6-CIDR') type = 'IP-CIDR6';
+  else if (type === 'HOST-SUFFIX') type = 'DOMAIN-SUFFIX';
+  else if (type === 'HOST-KEYWORD') type = 'DOMAIN-KEYWORD';
+  else if (type === 'IP6-CIDR') type = 'IP-CIDR6';
 
   let value = '';
   let noResolve = false;
 
   if (type === 'DOMAIN-REGEX') {
-    // 正则本身可能包含逗号（如 {1,3}），不能按逗号拆分
+    // 正则本身可能包含逗号（如 {1,3}），不按逗号拆分
     value = rest;
   } else {
     const restParts = rest.split(',').map(s => s.trim());
@@ -103,36 +167,47 @@ for (const rawLine of String(rawContent).split(/\r?\n/)) {
     noResolve = restParts.slice(1).some(p => p.toLowerCase() === 'no-resolve');
   }
 
-  if (!value) continue;
-  items.push({ type, value, noResolve });
+  addItem(type, value, noResolve);
 }
 
 // ==================== 4. 按目标客户端格式化输出 ====================
 if (client === 'singbox') {
   // sing-box 明文规则集（format: "source", version: 3），自动跳过不支持的 IP-ASN
+  // 注意：域名/IP 字段之间为 OR 关系，但与 process_name 为 AND 关系，必须拆分为独立规则对象
   const rule = {};
+  const seenByKey = {};
+  const processNames = new Set();
   const map = {
     'DOMAIN': 'domain',
     'DOMAIN-SUFFIX': 'domain_suffix',
     'DOMAIN-KEYWORD': 'domain_keyword',
     'DOMAIN-REGEX': 'domain_regex',
     'IP-CIDR': 'ip_cidr',
-    'IP-CIDR6': 'ip_cidr',
-    'PROCESS-NAME': 'process_name'
+    'IP-CIDR6': 'ip_cidr'
   };
 
   for (const { type, value } of items) {
+    if (type === 'PROCESS-NAME') {
+      processNames.add(value);
+      continue;
+    }
     const key = map[type];
     if (!key) continue;
-    if (!rule[key]) rule[key] = [];
-    rule[key].push(value);
+    if (!seenByKey[key]) {
+      seenByKey[key] = new Set();
+      rule[key] = [];
+    }
+    if (!seenByKey[key].has(value)) {
+      seenByKey[key].add(value);
+      rule[key].push(value);
+    }
   }
 
-  $content = JSON.stringify(
-    { version: 3, rules: Object.keys(rule).length ? [rule] : [] },
-    null,
-    2
-  );
+  const rules = [];
+  if (Object.keys(rule).length) rules.push(rule);
+  if (processNames.size) rules.push({ process_name: Array.from(processNames) });
+
+  $content = JSON.stringify({ version: 3, rules }, null, 2);
 } else if (client === 'qx') {
   // Quantumult X 格式：TYPE,VALUE[,POLICY[,no-resolve]]
   const map = {
@@ -143,7 +218,7 @@ if (client === 'singbox') {
     'IP-CIDR6': 'IP6-CIDR',
     'IP-ASN': 'IP-ASN'
   };
-  const rawPolicy = query.policy || args.policy || '';
+  const rawPolicy = getStringParam(query.policy) || getStringParam(args.policy);
   const policy = rawPolicy ? `,${rawPolicy}` : '';
 
   // 注意：QX 要求 no-resolve 位于第 4 列；未指定 policy 时不拼接 no-resolve，避免被误识别为策略名
