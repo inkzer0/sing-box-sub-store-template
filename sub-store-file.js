@@ -15,13 +15,10 @@
  */
 
 // ==================== 1. 读取请求信息与参数 ====================
-const req = typeof $options !== 'undefined' ? $options?._req : undefined;
-const headers = req?.headers || {};
-const query = req?.query || {};
-const args = typeof $arguments !== 'undefined' && $arguments ? $arguments : {};
+const headers = $options?._req?.headers || {};
+const query = $options?._req?.query || {};
+const args = typeof $arguments !== 'undefined' ? $arguments : {};
 const ua = String(headers['user-agent'] || headers['User-Agent'] || '');
-
-const getStrParam = (val) => (typeof val === 'string' ? val.trim() : '');
 
 // 支持在脚本链接末尾直接简写客户端名（如 #singbox、#clash），Sub-Store 会将其解析为 $arguments[key] = true
 const aliases = [
@@ -31,14 +28,15 @@ const aliases = [
   'text', 'surge', 'loon', 'shadowrocket', 'egern', 'surfboard'
 ];
 const hashClient = Object.keys(args).find(
-  k => args[k] !== false && args[k] !== 'false' && aliases.includes(k.toLowerCase())
+  k => args[k] !== false && aliases.includes(k.toLowerCase())
 ) || '';
 
 // 目标格式优先级：文件链接 ?target= > 脚本链接 #target= > 脚本链接 #客户端简写 > User-Agent 自动识别
-const target = (getStrParam(query.target) || getStrParam(args.target) || hashClient).toLowerCase();
+const target = String(query.target || args.target || hashClient || '').toLowerCase();
 
 let client = 'text'; // 默认输出通用纯文本（Surge / Loon / Shadowrocket / Egern / Surfboard）
-if (target === 'singbox' || target === 'sing-box' || (!target && /sing-box|\b(sfi|sfa|sfm|sft)\b/i.test(ua))) {
+if (target === 'singbox' || target === 'sing-box' || (!target && /sing-box|go-http-client|\b(sfi|sfa|sfm|sft)\b/i.test(ua))) {
+  // sing-box 内核拉取远程 rule_set 时默认使用 Go-http-client 作为 User-Agent
   client = 'singbox';
 } else if (target === 'qx' || target === 'quantumultx' || (!target && /quantumult/i.test(ua))) {
   client = 'qx';
@@ -50,29 +48,17 @@ if (target === 'singbox' || target === 'sing-box' || (!target && /sing-box|\b(sf
 
 // ==================== 2. 读取原始文件内容 ====================
 // 多个脚本串联时上游结果在 $content，首个脚本时原始内容通常在 $files[0]
-const rawContent =
-  (typeof $content !== 'undefined' && $content) ||
-  (typeof $files !== 'undefined' && $files?.[0]) ||
-  '';
+const rawContent = $content || $files?.[0] || '';
 
 // ==================== 3. 统一解析源文件 ====================
-// 兼容 UTF-8 BOM、纯文本、Clash YAML（含 payload: 和 - 前缀）、引号转义及行内注释
+// 兼容纯文本、Clash YAML（含 payload: 和 - 前缀）、引号包裹及行内注释
 const items = [];
-const seen = new Set();
-const rawValueTypes = new Set(['DOMAIN-REGEX', 'AND', 'OR', 'NOT']);
-
-for (const rawLine of String(rawContent).replace(/^\uFEFF/, '').split(/\r?\n/)) {
-  let line = rawLine
-    .replace(/\s+(?:#|\/\/).*$/, '') // 剥离行内 # 或 // 注释
+for (const rawLine of String(rawContent).split(/\r?\n/)) {
+  const line = rawLine
+    .replace(/\s+#.*$/, '')        // 剥离行内注释（如 "DOMAIN,a.com # 备注"）
     .trim()
-    .replace(/^-\s*/, '');           // 剥离 YAML 列表前缀 "- "
-
-  // 仅在成对包裹时剥离首尾引号并还原转义，避免误删正则末尾字符
-  if (line.startsWith("'") && line.endsWith("'") && line.length >= 2) {
-    line = line.slice(1, -1).replace(/''/g, "'").trim();
-  } else if (line.startsWith('"') && line.endsWith('"') && line.length >= 2) {
-    line = line.slice(1, -1).replace(/\\"/g, '"').trim();
-  }
+    .replace(/^-\s*/, '')          // 剥离 YAML 列表前缀 "- "
+    .replace(/^['"]|['"]$/g, '');  // 剥离首尾单/双引号
 
   // 跳过空行、整行注释及 YAML 的 payload 头
   if (!line || line.startsWith('#') || line.startsWith('//') || line === 'payload:') continue;
@@ -93,8 +79,8 @@ for (const rawLine of String(rawContent).replace(/^\uFEFF/, '').split(/\r?\n/)) 
   let value = '';
   let noResolve = false;
 
-  if (rawValueTypes.has(type)) {
-    // 正则与复合逻辑规则（AND/OR/NOT）内部含逗号，不能按逗号拆分
+  if (type === 'DOMAIN-REGEX') {
+    // 正则本身可能包含逗号（如 {1,3}），不能按逗号拆分
     value = rest;
   } else {
     const restParts = rest.split(',').map(s => s.trim());
@@ -103,52 +89,35 @@ for (const rawLine of String(rawContent).replace(/^\uFEFF/, '').split(/\r?\n/)) 
   }
 
   if (!value) continue;
-
-  const dedupeKey = `${type}\0${value}\0${noResolve ? 1 : 0}`;
-  if (seen.has(dedupeKey)) continue;
-  seen.add(dedupeKey);
-
   items.push({ type, value, noResolve });
 }
 
 // ==================== 4. 按目标客户端格式化输出 ====================
 if (client === 'singbox') {
-  // sing-box Headless Rule 仅 domain* 四个字段内部为 OR，
-  // 与 ip_cidr、process_name 之间均为 AND，必须拆成独立规则对象放进 rules 数组
-  const domainRule = {};
-  const ipCidrs = new Set();
-  const processNames = new Set();
-  const domainMap = {
+  // sing-box 明文规则集（format: "source", version: 3），自动跳过不支持的 IP-ASN
+  const rule = {};
+  const map = {
     'DOMAIN': 'domain',
     'DOMAIN-SUFFIX': 'domain_suffix',
     'DOMAIN-KEYWORD': 'domain_keyword',
-    'DOMAIN-REGEX': 'domain_regex'
+    'DOMAIN-REGEX': 'domain_regex',
+    'IP-CIDR': 'ip_cidr',
+    'IP-CIDR6': 'ip_cidr',
+    'PROCESS-NAME': 'process_name'
   };
 
   for (const { type, value } of items) {
-    if (type === 'IP-CIDR' || type === 'IP-CIDR6') {
-      ipCidrs.add(value);
-    } else if (type === 'PROCESS-NAME') {
-      processNames.add(value);
-    } else if (domainMap[type]) {
-      const key = domainMap[type];
-      if (!domainRule[key]) domainRule[key] = new Set();
-      domainRule[key].add(value);
-    }
+    const key = map[type];
+    if (!key) continue;
+    if (!rule[key]) rule[key] = [];
+    rule[key].push(value);
   }
 
-  const rules = [];
-  if (Object.keys(domainRule).length) {
-    const serialized = {};
-    for (const [k, set] of Object.entries(domainRule)) {
-      serialized[k] = [...set];
-    }
-    rules.push(serialized);
-  }
-  if (ipCidrs.size) rules.push({ ip_cidr: [...ipCidrs] });
-  if (processNames.size) rules.push({ process_name: [...processNames] });
-
-  $content = JSON.stringify({ version: 3, rules }, null, 2);
+  $content = JSON.stringify(
+    { version: 3, rules: Object.keys(rule).length ? [rule] : [] },
+    null,
+    2
+  );
 } else if (client === 'qx') {
   // Quantumult X 格式：TYPE,VALUE[,POLICY[,no-resolve]]
   const map = {
@@ -159,15 +128,13 @@ if (client === 'singbox') {
     'IP-CIDR6': 'IP6-CIDR',
     'IP-ASN': 'IP-ASN'
   };
-  const rawPolicy = getStrParam(query.policy) || getStrParam(args.policy);
+  const rawPolicy = query.policy || args.policy || '';
+  const policy = rawPolicy ? `,${rawPolicy}` : '';
 
-  // QX 要求 no-resolve 位于第 4 列；未传 policy 但规则带 no-resolve 时用 PROXY 占位（供 filter_remote 的 force-policy 覆盖）
+  // 注意：QX 要求 no-resolve 位于第 4 列；未指定 policy 时不拼接 no-resolve，避免被误识别为策略名
   $content = items
     .filter(i => map[i.type])
-    .map(i => {
-      const policy = rawPolicy || (i.noResolve ? 'PROXY' : '');
-      return `${map[i.type]},${i.value}${policy ? `,${policy}` : ''}${i.noResolve ? ',no-resolve' : ''}`;
-    })
+    .map(i => `${map[i.type]},${i.value}${policy}${rawPolicy && i.noResolve ? ',no-resolve' : ''}`)
     .join('\n');
 } else if (client === 'clash') {
   // Mihomo / Clash YAML 格式：规则为空时输出 payload: []，避免生成非法 payload: null
@@ -175,6 +142,7 @@ if (client === 'singbox') {
     $content = 'payload: []';
   } else {
     const lines = items.map(i => {
+      // 单引号包裹并转义内部单引号，防止正则等特殊字符导致 YAML 解析报错
       const rule = `${i.type},${i.value}${i.noResolve ? ',no-resolve' : ''}`.replace(/'/g, "''");
       return `  - '${rule}'`;
     });
