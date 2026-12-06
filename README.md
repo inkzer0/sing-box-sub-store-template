@@ -1,4 +1,4 @@
-# sing-box-sub-store-template
+# Sub-Store自用脚本仓库
 
 两个 Sub-Store 文件脚本，分别用于生成 sing-box 配置和转换规则集。
 
