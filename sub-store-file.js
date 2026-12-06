@@ -83,6 +83,7 @@ const VALID_TYPES = new Set([
 const IPV4_CIDR_RE = /^(?:\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/;
 const IPV6_CIDR_RE = /^[0-9a-f:]+\/\d{1,3}$/i;
 const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+const DOMAIN_SUFFIX_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/i;
 
 const items = [];
 const dedupMap = new Map();
@@ -131,10 +132,10 @@ for (const rawLine of rawContent.split(/\r?\n/)) {
     // 兼容 Clash behavior: domain / ipcidr 格式
     if (line.startsWith('+.')) {
       const domain = line.slice(2);
-      if (DOMAIN_RE.test(domain)) addItem('DOMAIN-SUFFIX', domain, false);
+      if (DOMAIN_SUFFIX_RE.test(domain)) addItem('DOMAIN-SUFFIX', domain, false);
     } else if (line.startsWith('.')) {
       const domain = line.slice(1);
-      if (DOMAIN_RE.test(domain)) addItem('DOMAIN-SUFFIX', domain, false);
+      if (DOMAIN_SUFFIX_RE.test(domain)) addItem('DOMAIN-SUFFIX', domain, false);
     } else if (IPV4_CIDR_RE.test(line)) {
       addItem('IP-CIDR', line, false);
     } else if (line.includes(':') && IPV6_CIDR_RE.test(line)) {
@@ -158,7 +159,7 @@ for (const rawLine of rawContent.split(/\r?\n/)) {
   let value = '';
   let noResolve = false;
 
-  if (type === 'DOMAIN-REGEX') {
+  if (type === 'DOMAIN-REGEX' || type === 'URL-REGEX') {
     // 正则本身可能包含逗号（如 {1,3}），不按逗号拆分
     value = rest;
   } else {
