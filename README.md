@@ -34,7 +34,7 @@
 
    上面的下载链接仅为示例，请使用你从 Sub-Store 复制的文件链接。
 
-   ## singbox配置
+## singbox配置
 
 示例配置：
    ```text
