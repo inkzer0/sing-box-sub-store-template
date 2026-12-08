@@ -18,7 +18,8 @@
  *
  * 【自动兜底机制】
  * - 若某个分组插入后仍为空，会自动创建 COMPATIBLE (direct) 出站填入，防止 sing-box 启动报错。
- * - 自动跳过与模板已有 tag 重名的订阅节点；仅在订阅包含 WireGuard 等 endpoint 时写入 endpoints 字段。
+ * - 若 selector 分组的 default 不在最终成员列表中，会自动移除该 default 避免校验失败。
+ * - 自动跳过与模板已有 tag 重名的订阅节点，排除 shadowtls 辅助出站进入分组；仅在订阅包含 WireGuard 等 endpoint 时写入 endpoints 字段。
  */
 
 log(`🚀 开始`)
@@ -100,20 +101,23 @@ const rules = outboundStr
   .map(rule => rule.trim())
   .filter(Boolean)
   .map(rule => {
-    const [groupPattern, nodePattern = '.*'] = rule.split('🏷')
+    const sepIndex = rule.indexOf('🏷')
+    const groupPattern = sepIndex === -1 ? rule : rule.slice(0, sepIndex)
+    const nodePattern = sepIndex === -1 ? '.*' : rule.slice(sepIndex + '🏷'.length)
     return { group: createRegExp(groupPattern), node: createRegExp(nodePattern) }
   })
 
 log(`④ outbound 插入节点`)
-const allTags = proxies.map(proxy => proxy.tag)
+const allTags = proxies
+  .filter(proxy => proxy.type !== 'shadowtls')
+  .map(proxy => proxy.tag)
 let fallbackTag
 for (const group of config.outbounds.slice()) {
   if (group.type !== 'selector' && group.type !== 'urltest') continue
 
   let tags = allTags
   if (rules.length) {
-    const matches = rules.filter(rule => rule.group.test(group.tag))
-    if (!matches.length) continue
+    const matches = group.tag ? rules.filter(rule => rule.group.test(group.tag)) : []
     tags = []
     for (const rule of matches) {
       for (const tag of allTags) {
@@ -135,6 +139,9 @@ for (const group of config.outbounds.slice()) {
       if (!used.has(fallbackTag)) config.outbounds.push({ type: 'direct', tag: fallbackTag })
     }
     members.add(fallbackTag)
+  }
+  if (group.type === 'selector' && group.default && !members.has(group.default)) {
+    delete group.default
   }
   group.outbounds = [...members]
 }
