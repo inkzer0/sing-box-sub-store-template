@@ -33,3 +33,13 @@
    ```
 
    上面的下载链接仅为示例，请使用你从 Sub-Store 复制的文件链接。
+
+   ## singbox配置
+
+示例配置：
+   ```text
+   https://raw.githubusercontent.com/inkzer0/substore-script-shelf/refs/heads/main/singbox-config.json
+   ```
+该配置的用法：使用substore的脚本注入订阅
+1.在substore打开file（文件），内容选远程，填入上方json链接
+2.脚本处理处，填入`sub-store-config.js` 
