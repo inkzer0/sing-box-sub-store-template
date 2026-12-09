@@ -20,7 +20,7 @@
  *** 保留与过滤参数
  * [blkey=...]    保留自定义关键词（区分大小写），用 + 分隔；支持替换语法 原词>新词
  * [blgd]         保留固定标签（家宽、IPLC、上标倍率等），支持多标签共存
- * [bl]           正则保留非 1 倍率标识（如 0.5x, 2x, 3倍）
+ * [bl]           正则保留倍率标识（原样保留小数位，含 1.0×、0×）
  * [nx]           仅保留 1 倍率与无倍率节点
  * [blnx]         仅保留高倍率节点（> 1x）
  * [clear]        清理广告/过期/限速等无效节点
@@ -157,13 +157,14 @@ const SUPERSCRIPT_MAP = {
   "ˣ³⁰": 30, "ˣ⁴⁰": 40, "ˣ⁵⁰": 50,
 };
 
+const MULTIPLIER_REGEX =
+  /(?:(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*(?:倍|[xX×])(?![A-Za-z0-9]))|(?:(?<![A-Za-z0-9])(?:倍率|[xX×])\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9]))/;
+
 function extractMultiplier(name) {
   for (const [sym, val] of Object.entries(SUPERSCRIPT_MAP)) {
     if (name.includes(sym)) return val;
   }
-  const m = name.match(
-    /(?:(?<![A-Za-z0-9])(\d+(?:\.\d+)?)\s*(?:倍|[xX×])(?![A-Za-z0-9]))|(?:(?<![A-Za-z0-9])(?:倍率|[xX×])\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9]))/
-  );
+  const m = name.match(MULTIPLIER_REGEX);
   if (m) {
     const num = parseFloat(m[1] ?? m[2]);
     if (!Number.isNaN(num)) return num;
@@ -288,12 +289,15 @@ function operator(proxies) {
       }
     }
 
-    // 倍率标识保留（非 1 倍率）
+    // 倍率标识保留（原样保留小数位，包含 1.0× 与 0×）
     let multTag = "";
     if (bl) {
-      const mult = extractMultiplier(rawName);
-      if (mult !== null && mult !== 1) {
-        multTag = `${mult}×`;
+      const m = rawName.match(MULTIPLIER_REGEX);
+      if (m) {
+        multTag = `${m[1] ?? m[2]}×`;
+      } else {
+        const mult = extractMultiplier(rawName);
+        if (mult !== null) multTag = `${mult}×`;
       }
     }
 
