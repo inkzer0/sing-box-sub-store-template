@@ -1,6 +1,6 @@
 # Sub-Store自用脚本仓库
 
-两个 Sub-Store 文件脚本，分别用于生成 sing-box 配置和转换规则集。
+收录 Sub-Store 自用脚本，用于生成 sing-box 配置、转换规则集和批量重命名订阅节点。
 
 ## 生成 sing-box 配置
 
@@ -45,3 +45,14 @@
 1.在substore打开file（文件），内容选远程，填入上方json链接
 
 2.脚本处理处，填入`sub-store-config.js` 
+
+
+## 节点批量重命名
+
+`rename.js` 用于识别节点地区、添加国旗、自动编号、保留或过滤关键词等。在 Sub-Store 的订阅或组合订阅中添加「脚本操作」，填入以下链接，按脚本头部说明设置 `#` 后的参数。
+
+```text
+https://raw.githubusercontent.com/inkzer0/substore-script-shelf/main/rename.js
+```
+
+来源：[Keywos 原版](https://raw.githubusercontent.com/Keywos/rule/main/rename.js)，[foriLLL 修改版（2025-08-08）](https://gist.github.com/foriLLL/f07e6063e4cd7543d2e19568fca55647/c6e11701b7e47b9e5881b073bdff78920db06005)。本仓库保存该版本的源码，仅增加来源注释。
