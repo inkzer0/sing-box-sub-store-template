@@ -1,0 +1,392 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "dns": {
+    "timeout": "3s",
+    "cache_capacity": 4096,
+    "optimistic": true,
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "bootstrap-dnspod",
+        "server": "119.29.29.29"
+      },
+      {
+        "type": "h3",
+        "tag": "ali",
+        "server": "223.5.5.5",
+        "tls": {
+          "enabled": true,
+          "server_name": "dns.alidns.com"
+        }
+      },
+      {
+        "type": "https",
+        "tag": "dnspod",
+        "server": "doh.pub",
+        "domain_resolver": {
+          "server": "bootstrap-dnspod",
+          "strategy": "ipv4_only"
+        }
+      },
+      {
+        "type": "https",
+        "tag": "cf",
+        "server": "1.1.1.1",
+        "detour": "Proxy",
+        "tls": {
+          "enabled": true,
+          "server_name": "cloudflare-dns.com"
+        }
+      },
+      {
+        "type": "https",
+        "tag": "google",
+        "server": "8.8.8.8",
+        "detour": "Proxy",
+        "tls": {
+          "enabled": true,
+          "server_name": "dns.google"
+        }
+      },
+      {
+        "type": "fakeip",
+        "tag": "fakeip",
+        "inet4_range": "198.18.0.0/16"
+      },
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ],
+    "rules": [
+      {
+        "query_type": [
+          "AAAA",
+          "HTTPS"
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
+      {
+        "rule_set": "geosite-private",
+        "action": "route",
+        "server": "local"
+      },
+      {
+        "domain_suffix": [
+          "market.xiaomi.com",
+          "msftncsi.com",
+          "msftconnecttest.com"
+        ],
+        "action": "route",
+        "server": "dnspod"
+      },
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {
+            "inbound": [
+              "tun-in"
+            ],
+            "query_type": [
+              "A"
+            ]
+          },
+          {
+            "rule_set": "geosite-cn",
+            "invert": true
+          }
+        ],
+        "action": "route",
+        "server": "fakeip"
+      },
+      {
+        "action": "evaluate",
+        "server": "ali",
+        "tag": "cn-a",
+        "rule_set": "geosite-cn"
+      },
+      {
+        "match_response": "cn-a",
+        "response_rcode": "NOERROR",
+        "race": true,
+        "action": "respond"
+      },
+      {
+        "action": "evaluate",
+        "server": "dnspod",
+        "tag": "cn-b",
+        "speculative": true,
+        "rule_set": "geosite-cn"
+      },
+      {
+        "match_response": "cn-b",
+        "response_rcode": "NOERROR",
+        "race": true,
+        "action": "respond"
+      },
+      {
+        "match_response": "cn-b",
+        "action": "respond"
+      },
+      {
+        "match_response": "cn-a",
+        "action": "respond"
+      },
+      {
+        "rule_set": "geosite-cn",
+        "action": "predefined",
+        "rcode": "SERVFAIL"
+      },
+      {
+        "action": "evaluate",
+        "server": "cf",
+        "tag": "global-a"
+      },
+      {
+        "match_response": "global-a",
+        "response_rcode": "NOERROR",
+        "race": true,
+        "action": "respond"
+      },
+      {
+        "action": "evaluate",
+        "server": "google",
+        "tag": "global-b",
+        "speculative": true
+      },
+      {
+        "match_response": "global-b",
+        "response_rcode": "NOERROR",
+        "race": true,
+        "action": "respond"
+      },
+      {
+        "match_response": "global-a",
+        "action": "respond"
+      },
+      {
+        "match_response": "global-b",
+        "action": "respond"
+      },
+      {
+        "action": "predefined",
+        "rcode": "SERVFAIL"
+      }
+    ],
+    "final": "cf"
+  },
+  "inbounds": [
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "0.0.0.0",
+      "listen_port": 7890
+    },
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30"
+      ],
+      "stack": "mixed",
+      "auto_route": true,
+      "strict_route": true,
+      "dns_mode": "hijack"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "Proxy",
+      "outbounds": []
+    },
+    {
+      "type": "selector",
+      "tag": "Global",
+      "outbounds": [
+        "Proxy"
+      ],
+      "default": "Proxy"
+    },
+    {
+      "type": "selector",
+      "tag": "Game",
+      "outbounds": [
+        "DIRECT",
+        "Proxy"
+      ],
+      "default": "Proxy"
+    },
+    {
+      "type": "direct",
+      "tag": "DIRECT"
+    }
+  ],
+  "http_clients": [
+    {
+      "tag": "rule-download",
+      "detour": "Proxy"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "dnspod",
+      "strategy": "ipv4_only"
+    },
+    "default_http_client": "rule-download",
+    "rules": [
+      {
+        "port": 53,
+        "action": "hijack-dns"
+      },
+      {
+        "domain_suffix": "push.apple.com",
+        "outbound": "DIRECT"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "domain_suffix": [
+          "push.apple.com",
+          "msftncsi.com",
+          "msftconnecttest.com"
+        ],
+        "outbound": "DIRECT"
+      },
+      {
+        "rule_set": "geosite-private",
+        "action": "resolve",
+        "server": "local",
+        "strategy": "ipv4_only",
+        "inbound": "mixed-in"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "DIRECT"
+      },
+      {
+        "rule_set": [
+          "geosite-private",
+          "geosite-category-game-platforms-download"
+        ],
+        "outbound": "DIRECT"
+      },
+      {
+        "rule_set": "geosite-category-games-!cn",
+        "outbound": "Game"
+      },
+      {
+        "rule_set": "geosite-paypal",
+        "outbound": "Global"
+      },
+      {
+        "rule_set": "geosite-apple-cn",
+        "outbound": "DIRECT"
+      },
+      {
+        "rule_set": [
+          "geosite-category-social-media-!cn",
+          "geosite-youtube",
+          "geosite-google",
+          "geosite-category-ai-!cn"
+        ],
+        "outbound": "Global"
+      },
+      {
+        "rule_set": "geosite-cn",
+        "outbound": "DIRECT"
+      },
+      {
+        "rule_set": "geosite-geolocation-!cn",
+        "outbound": "Proxy"
+      },
+      {
+        "action": "resolve",
+        "server": "dnspod",
+        "strategy": "ipv4_only"
+      },
+      {
+        "rule_set": "geoip-cn",
+        "outbound": "DIRECT"
+      }
+    ],
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "geosite-private",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-category-game-platforms-download",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-game-platforms-download.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-category-games-!cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games-!cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-paypal",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/paypal.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-apple-cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple-cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-category-social-media-!cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-youtube",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-google",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-category-ai-!cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-!cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-geolocation-!cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs"
+      },
+      {
+        "type": "remote",
+        "tag": "geoip-cn",
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo-lite/geoip/cn.srs"
+      }
+    ],
+    "final": "Proxy"
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "store_fakeip": true
+    },
+    "clash_api": {
+      "external_controller": "0.0.0.0:9090"
+    }
+  }
+}
